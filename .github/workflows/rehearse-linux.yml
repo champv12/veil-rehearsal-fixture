@@ -1,0 +1,132 @@
+name: Rehearse Veil on Linux
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Private Veil source branch, tag, or commit
+        required: true
+        default: codex/cha-47-closure-v0.2.0
+        type: string
+      confirmation_1:
+        description: Type PUBLISH_LINUX_DRAFT_PR_1 to authorize URL/manual publication
+        required: true
+        type: string
+      confirmation_2:
+        description: Type PUBLISH_LINUX_DRAFT_PR_2 to authorize local/manual publication
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veil-linux-rehearsals
+  cancel-in-progress: false
+
+jobs:
+  url-manual:
+    if: inputs.confirmation_1 == 'PUBLISH_LINUX_DRAFT_PR_1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: rehearsal
+    steps:
+      - name: Check out private Veil source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: champv12/veil-private-changes
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.VEIL_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: veil-source
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: veil-source/package-lock.json
+
+      - name: Install, build, and verify Veil
+        working-directory: veil-source
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          npm ci
+          npm test
+          npm run build:local-clients
+          npm run check:package --workspace @useveil-dev/cli
+          npm run smoke:package --workspace @useveil-dev/cli
+
+      - name: Run URL/manual rehearsal after protected approval
+        working-directory: veil-source
+        env:
+          GH_TOKEN: ${{ secrets.REHEARSAL_FIXTURE_WRITE_TOKEN }}
+          VEIL_REHEARSAL_CONFIRM: PUBLISH_DRAFT_PR
+          VEIL_REHEARSAL_REPOSITORY: https://github.com/${{ github.repository }}
+          VEIL_REHEARSAL_RUN: linux-url-manual
+          VEIL_REHEARSAL_SOURCE: url
+          VEIL_REHEARSAL_MODE: manual
+          VEIL_REHEARSAL_SURFACE: cli
+          VEIL_REHEARSAL_BRANCH: veil/rehearsal-linux-url-manual-${{ github.run_id }}
+          VEIL_REHEARSAL_OUTPUT: ${{ runner.temp }}/veil-rehearsals/01-linux-url-manual.json
+        run: node scripts/rehearsal/run-local-client.mjs
+
+      - name: Upload redacted evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cha-47-linux-url-manual-${{ github.run_id }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/veil-rehearsals/*.json
+
+  local-manual:
+    if: inputs.confirmation_2 == 'PUBLISH_LINUX_DRAFT_PR_2'
+    needs: url-manual
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: rehearsal
+    steps:
+      - name: Check out private Veil source read-only
+        uses: actions/checkout@v4
+        with:
+          repository: champv12/veil-private-changes
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.VEIL_SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: veil-source
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: veil-source/package-lock.json
+
+      - name: Install and build Veil
+        working-directory: veil-source
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          npm ci
+          npm run build:local-clients
+
+      - name: Run local/manual rehearsal after protected approval
+        working-directory: veil-source
+        env:
+          GH_TOKEN: ${{ secrets.REHEARSAL_FIXTURE_WRITE_TOKEN }}
+          VEIL_REHEARSAL_CONFIRM: PUBLISH_DRAFT_PR
+          VEIL_REHEARSAL_REPOSITORY: https://github.com/${{ github.repository }}
+          VEIL_REHEARSAL_RUN: linux-local-manual
+          VEIL_REHEARSAL_SOURCE: local
+          VEIL_REHEARSAL_MODE: manual
+          VEIL_REHEARSAL_SURFACE: cli
+          VEIL_REHEARSAL_BRANCH: veil/rehearsal-linux-local-manual-${{ github.run_id }}
+          VEIL_REHEARSAL_OUTPUT: ${{ runner.temp }}/veil-rehearsals/02-linux-local-manual.json
+        run: node scripts/rehearsal/run-local-client.mjs
+
+      - name: Upload redacted evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cha-47-linux-local-manual-${{ github.run_id }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/veil-rehearsals/*.json
